@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # upsnutwrapper.sh - Emulates a NUT server using apcaccess and tcpserver
-# 2025.08.25
+# 2026.12.14
 
 [[ "$DEBUG" == "true" ]] \
   && exec 2>/var/log/upsnutwrapper.debug \

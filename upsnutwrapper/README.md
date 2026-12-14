@@ -162,4 +162,5 @@ Version:      1.12 (27.10.2024)
   1.10:  Better WinNUT support. WinNUT does not like empty input.frequency
   1.11:  Limit apcaccess poll interval to 10 seconds. Some clients request single parameters, which could stress apcaccess.
   1.12:  Optimized output for the "LIST VAR <upsname>" command. Switched from multiple echo statements to a "cat <<- EOF" statement
+  1.13:  More strict variable content checks, replace 'let' with bash $(()) calculation, strict printf log output, default log path in /var/log/ folder
 ```
