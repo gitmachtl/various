@@ -3,7 +3,7 @@
 # 2025.08.25
 
 [[ "$DEBUG" == "true" ]] \
-  && exec 2>/tmp/upsnutwrapper.debug \
+  && exec 2>/var/log/upsnutwrapper.debug \
   && set -x
 
 set -euo pipefail
@@ -11,8 +11,8 @@ set -euo pipefail
 # -------------------- Config --------------------
 # variables=snake_case, functions=camelCase, env vars=UPPER_CASE
 
-script_version="2.0"
-log_file=/tmp/upsnutwrapper.log
+script_version="2.1"
+log_file=/var/log/upsnutwrapper.log
 protocol_version="1.2"
 batt_not_full=0
 
@@ -55,7 +55,7 @@ parseStatus() {
   [[ $value == *"TRIM"* ]] && ups_status+="TRIM "
   [[ $value == *"BOOST"* ]] && ups_status+="BOOST "
   [[ $value == *"REPLACEBATT"* ]] && ups_status+="RB "
-  [[ $value == *"SHUTTING DOWN"* ]] && ups_status+="SD "
+  [[ $value == *"SHUTTING DOWN"* ]] && ups_status+="FSD "
   [[ $value == *"COMMLOST"* ]] && ups_status+="OFF "
   ups_status="${ups_status%%[[:space:]]}"
 }
@@ -194,6 +194,10 @@ setUpsValue() {
   ups["$key"]="$val"
 }
 
+isValidVar() {
+  [[ "$1" =~ ^[a-z0-9.]+$ ]]
+}
+
 # -------------------- Fetch Data from apcaccess --------------------
 
 getFullData() {
@@ -213,7 +217,7 @@ getFullData() {
       BATTDATE)   ups[battery.date]="${value//-//}" ; ups[battery.mfr.date]="${value//-//}" ;;
       BATTV)      ups[battery.voltage]="$value" ;;
       BCHARGE)    ups[battery.charge]="${value%%.*}" ; [[ ${ups[battery.charge]} == "100" ]] && batt_not_full=0 || batt_not_full=1 ;;
-      DLOWBATT)   ups[battery.runtime.low]="$(( ${value%%.*} * 60 ))" ;;
+      DLOWBATT)   val="${value%%.*}"; [[ "$val" =~ ^[0-9]+$ ]] && ups[battery.runtime.low]="$(( val * 60 ))" ;;
       DRIVER)     ups[driver.version.data]="$value" ;;
       DSHUTD)     ups[ups.delay.shutdown]="$value" ;;
       DWAKE)      ups[ups.delay.start]="$value" ;;
@@ -243,7 +247,7 @@ getFullData() {
       SELFTEST)   getTestResult ;;
       SERIALNO)   ups[device.serial]="$value" ; ups[ups.serial]="$value" ; ups[driver.parameter.serial]="$value" ;;
       STATUS)     parseStatus "$value" ; ups[ups.status]="$ups_status" ;;
-      TIMELEFT)   ups[battery.runtime]="$(( ${value%%.*} * 60 ))" ;;
+      TIMELEFT)   val="${value%%.*}"; [[ "$val" =~ ^[0-9]+$ ]] && ups[battery.runtime]="$(( val * 60 ))" ;;
       VERSION)    ups[driver.version.internal]="apcupsd $value" ;;
     esac
   done <<< "$output"
@@ -297,6 +301,10 @@ while :; do
     "GET VAR"*)
       ups_name=$(awk '{print $3}' <<< "$nut_command")
       nut_var=$(awk '{print $4}' <<< "$nut_command")
+      if ! isValidVar "$nut_var"; then
+        echo "ERR INVALID-ARGUMENT" && log "<-- ERR INVALID-ARGUMENT"
+        continue
+      fi
       getFullData || { echo "ERR DRIVER-NOT-CONNECTED"; break; }
       [[ "$nut_var" == "ups.status" ]] && getStatusData && ups[ups.status]="$ups_status"
       [[ "$nut_var" == "ups.test.result" ]] && getTestResult
@@ -309,11 +317,19 @@ while :; do
     "GET DESC"*)
       ups_name=$(awk '{print $3}' <<< "$nut_command")
       nut_var=$(awk '{print $4}' <<< "$nut_command")
+      if ! isValidVar "$nut_var"; then
+        echo "ERR INVALID-ARGUMENT" && log "<-- ERR INVALID-ARGUMENT"
+        continue
+      fi
       echo "DESC $ups_name $nut_var \"$(getUpsDesc "$nut_var")\"" && log "<-- DESC $ups_name $nut_var \"$(getUpsDesc "$nut_var")\""
       ;;
     "GET TYPE"*)
       ups_name=$(awk '{print $3}' <<< "$nut_command")
       nut_var=$(awk '{print $4}' <<< "$nut_command")
+      if ! isValidVar "$nut_var"; then
+        echo "ERR INVALID-ARGUMENT" && log "<-- ERR INVALID-ARGUMENT"
+        continue
+      fi
       echo "TYPE $ups_name $nut_var \"$(getUpsType "$nut_var")\"" && log "<-- TYPE $ups_name $nut_var \"$(getUpsType "$nut_var")\""
       ;;
     "GET UPSDESC"*)

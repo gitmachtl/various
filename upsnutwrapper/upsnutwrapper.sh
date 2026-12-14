@@ -4,7 +4,7 @@
 # Author:	Martin (Machtl) Lang
 # E-Mail:	martin@martinlang.at
 
-SCRIPT_VERSION="1.12 (27.10.2024)"
+SCRIPT_VERSION="1.13 (14.12.2026)"
 
 #
 # History:
@@ -22,6 +22,7 @@ SCRIPT_VERSION="1.12 (27.10.2024)"
 #			1.10:   Better WinNUT support. WinNUT does not like empty input.frequency
 #			1.11:	Limit apcaccess poll interval to 10 seconds. Some clients request single parameters, which could stress apcaccess.
 #			1.12:	Optimized output for the "LIST VAR <upsname>" command. Switched from multiple echo statements to a "cat <<- EOF" statement
+#			1.13:	More strict variable content checks, replace 'let' with bash $(()) calculation, strict printf log output, default log path in /var/log/ folder
 #
 # Description:
 #
@@ -63,7 +64,7 @@ APCUPSDSERVER="localhost"		#apcupsd is running on the same machine
 
 #Enable/Disable the logging to a logfile. Logging is turned off by default.
 LOGGING=false	#set to 'true' to see incoming commands
-LOG_FILE=/tmp/upsnutwrapper.log		#the location where logs are written to
+LOG_FILE="/var/log/upsnutwrapper.log"		#the location where logs are written to
 
 # List of available ups names presented to the NUT client. Only remove/change names here if needed!
 # Synology NAS devices need the name 'ups' in the list, QNAP NAS devices need the name 'qnapups' in the list. Default setting works for both.
@@ -71,7 +72,7 @@ UPS_NAMES=("ups" "qnapups")
 
 
 
-# 
+#
 # ----- ONLY EDIT BELOW THIS LINE IF YOU KNOW WHAT YOU'RE DOING -------------------------------------------------------------------
 #
 
@@ -278,7 +279,7 @@ DESC_ups_beeper_status="UPS beeper status (enabled, disabled or muted)"
 getfulldata() {
 
 #Do a check about the last time a successful was done and limit the poll interval to 10 seconds
-let APCACCESS_poll_interval=${SECONDS}-${APCACCESS_last_poll_time};
+APCACCESS_poll_interval=$(( SECONDS - APCACCESS_last_poll_time ))
 if [ ${APCACCESS_poll_interval} -lt 10 ]; then return 0; fi #poll was made within 10 seconds from the last time, so don't update the parameters, exit function
 
 setdefaultvalues	#load default values
@@ -320,7 +321,7 @@ for LINE in $APCACCESS; do
 				*"TRIM"*)		UPS_ups_status+="TRIM " ;;&
 				*"BOOST"*)		UPS_ups_status+="BOOST " ;;&
 				*"REPLACEBATT"*)	UPS_ups_status+="RB " ;;&
-				*"SHUTTING DOWN"*)	UPS_ups_status+="SD " ;;&
+				*"SHUTTING DOWN"*)	UPS_ups_status+="FSD " ;;&
 				*"COMMLOST"*)		UPS_ups_status+="OFF " ;;
 			esac
 			UPS_ups_status="$(echo -e "${UPS_ups_status}" | sed -e 's/[[:space:]]*$//')"
@@ -340,7 +341,7 @@ for LINE in $APCACCESS; do
 			;;
 
 	LASTSTEST)	UPS_ups_test_date=$(date --date="$VALUE" --iso-8601=minutes);; #set last testdate in iso8601 format (YYYY-MM-DDThh:mm+00:00)
-	TIMELEFT)	let UPS_battery_runtime=${VALUE%%.*}*60;;	#only use string before ".", multiply with 60 for value in seconds
+	TIMELEFT)	CLEAN_VAL="${VALUE%%.*}"; [[ "$CLEAN_VAL" =~ ^[0-9]+$ ]] && UPS_battery_runtime=$(( CLEAN_VAL * 60 ));;	#only use string before ".", do a character check, multiply with 60 for value in seconds
 	BATTV) 		UPS_battery_voltage=$VALUE;;  			#battery voltage [V]
 	NOMBATTV) 	UPS_battery_voltage_nominal=$VALUE;;  			#battery voltage nominal [V]
 	SERIALNO)	UPS_device_serial=$VALUE; UPS_ups_serial=$VALUE;; #serialnumber of the ups
@@ -359,7 +360,7 @@ for LINE in $APCACCESS; do
 	NOMAPNT) 	UPS_ups_power_nominal=${VALUE%%\ *};;  		#nominal apparent power [VA]
 	MBATTCHG)	UPS_battery_charge_low=$VALUE;;			#minimum battery charge [%]
 	SENSE)		UPS_input_sensitivity=$VALUE;;			#input sensitivity
-	DLOWBATT)	let UPS_battery_runtime_low=${VALUE%%.*}*60;;	#low battery runtime [min] * 60 for seconds
+	DLOWBATT)	CLEAN_VAL="${VALUE%%.*}"; [[ "$CLEAN_VAL" =~ ^[0-9]+$ ]] && UPS_battery_runtime_low=$(( CLEAN_VAL * 60 ));; #only use string before ".", do a character check, multiply with 60 for value in seconds
 	APC)		UPS_ups_productid=$VALUE;;			#internal apc id
 	VERSION)	UPS_driver_version_internal="apcupsd $VALUE";; #driver version
 	DRIVER)		UPS_driver_version_data=$VALUE;;			#driver name
@@ -395,8 +396,11 @@ if ! [ "$UPS_ups_realpower_nominal" = "0" ]; then
 fi
 
 #calculate the current power
-let UPS_ups_realpower=(${UPS_ups_load%%.*}*${UPS_ups_realpower_nominal})/100; #use the LOADPCT without decimals
-let UPS_ups_power=(${UPS_ups_load_apnt%%.*}*${UPS_ups_power_nominal})/100; #use the LOADAPNT without decimals
+CLEAN_LOAD="${UPS_ups_load%%.*}"; CLEAN_NOM_REAL="${UPS_ups_realpower_nominal%%.*}";
+if [[ "$CLEAN_LOAD" =~ ^[0-9]+$ && "$CLEAN_NOM_REAL" =~ ^[0-9]+$ ]]; then UPS_ups_realpower=$(( (CLEAN_LOAD * CLEAN_NOM_REAL) / 100 )); fi
+
+CLEAN_LOAD_APNT="${UPS_ups_load_apnt%%.*}"; CLEAN_NOM_PWR="${UPS_ups_power_nominal%%.*}";
+if [[ "$CLEAN_LOAD_APNT" =~ ^[0-9]+$ && "$CLEAN_NOM_PWR" =~ ^[0-9]+$ ]]; then UPS_ups_power=$(( (CLEAN_LOAD_APNT * CLEAN_NOM_PWR) / 100 )); fi
 
 IFS=$IFS_BAK
 }
@@ -421,7 +425,7 @@ case "${VALUE}" in
 	*"TRIM"*)		UPS_ups_status+="TRIM " ;;&
 	*"BOOST"*)		UPS_ups_status+="BOOST " ;;&
 	*"REPLACEBATT"*)	UPS_ups_status+="RB " ;;&
-	*"SHUTTING DOWN"*)	UPS_ups_status+="SD " ;;&
+	*"SHUTTING DOWN"*)	UPS_ups_status+="FSD " ;;&
 	*"COMMLOST"*)		UPS_ups_status+="OFF " ;;
 esac
 UPS_ups_status="$(echo -e "${UPS_ups_status}" | sed -e 's/[[:space:]]*$//')"
@@ -449,7 +453,7 @@ esac
 # ---------------------------------------
 log() {
 if [ "$LOGGING" = true ] ; then
-	echo -e "$(date)\tREM_IP=${TCPREMOTEIP} \tPID=$$ \t${1}" >> "$LOG_FILE"
+	printf '%s\tREM_IP=%s \tPID=%s \t%s\n' "$(date)" "${TCPREMOTEIP}" "$$" "${1}" >> "$LOG_FILE"
 fi
 }
 
@@ -469,7 +473,7 @@ setdefaultvalues	#load default values
 
 while : ; do
 
-read -sr INSTRING	#read in then provided command
+read -sr INSTRING || break	#read in then provided command, break out of the while loop if connection is closed without a proper logout
 
 COMMAND="${INSTRING%%[[:cntrl:]]}" #strip any control chars like "new line", etc. from them command
 COMMAND=${COMMAND//[![:print:]]/} #strip non printable chars
@@ -522,6 +526,12 @@ case "${COMMAND}" in
 
 			UPSNAME=${BASH_REMATCH[1]}
 			VAR=${BASH_REMATCH[2]}
+			#do a strict character validation check before using $VAR
+			if [[ ! "$VAR" =~ ^[a-z0-9.]+$ ]]; then
+			    log ">>> Invalid characters in VAR=${VAR}"
+			    echo -e "ERR VAR-NOT-SUPPORTED"
+			    continue
+			fi
 
 			log ">>> Requested value for VAR=${VAR} and UPSNAME=${UPSNAME}"
 
@@ -576,15 +586,23 @@ case "${COMMAND}" in
 
 			UPSNAME=${BASH_REMATCH[1]}
 			VAR=${BASH_REMATCH[2]}
+			#do a strict character validation check before using $VAR
+			if [[ ! "$VAR" =~ ^[a-z0-9.]+$ ]]; then
+			    log ">>> Invalid characters in VAR=${VAR}"
+			    echo -e "ERR VAR-NOT-SUPPORTED"
+			    continue
+			fi
+
 			log ">>> Requested description for VAR=${VAR} for UPSNAME=${UPSNAME}"
-            local_var="DESC_${VAR//./_}"; #substitute the . with _ -> example ups.status -> local_var="DESC_ups_status"
-            if [ ! -z ${!local_var+x} ]; then #DESC variable exists, return it
+
+			local_var="DESC_${VAR//./_}"; #substitute the . with _ -> example ups.status -> local_var="DESC_ups_status"
+			if [ ! -z ${!local_var+x} ]; then #DESC variable exists, return it
 				log ">>> returned desc for ${local_var}=${!local_var}"
 				echo -e "DESC ${UPSNAME} ${VAR} \"${!local_var}\""
 			else #DESC variable does not exist, return an empty string
 				log ">>> no description found for variable ${VAR} (${local_var})"
 				echo -e "DESC ${UPSNAME} ${VAR} \"\"" #return an empty string
-            fi
+			fi
 
 
 		elif [[ "${COMMAND}" =~ "GET UPSDESC "(.*)"" ]]; then #requesting ups description
